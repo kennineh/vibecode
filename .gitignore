@@ -1,1 +1,21 @@
+# Environments
 .env
+venv/
+/automated-monitoring-app/backend/venv/
+
+# Python
+__pycache__/
+/automated-monitoring-app/backend/__pycache__/
+
+# Databases
+*.db
+/automated-monitoring-app/backend/test.db
+
+# Node
+node_modules/
+/automated-monitoring-app/frontend/node_modules/
+build/
+/automated-monitoring-app/frontend/build
+
+# OS
+.DS_Store

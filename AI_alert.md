@@ -26,12 +26,13 @@ Core Features
 
 User Actions
 1. User can upload a file using the UI
-2. User can click a button to trigger a prompt to perform analysis on the file
+2. User can click a button to trigger a prompt to Google Gemini to perform analysis on the file
 3. WHEN the analysis is completed and an issue is detected, THEN 
   1. allow user to click a button to generate an issue ticket. ELSE show no issue detected message
   2. Trigger the webhook below to store data in Lark base
 URL: https://ajobthing.sg.larksuite.com/base/automation/webhook/event/NiHrad5dpwYhfbhEEOOluFIlgYl
 Bearer token: tgzWvGKQIxlw_OH31yxIJc89
+
 5. How It Should Look
 Visual Style: 
 Clean, modern, and minimalist. Focus on clarity and ease of use.
@@ -59,6 +60,10 @@ Key Pages/Sections
 Deployment: Netlify or Vercel (choose one or let AI recommend)
 
 Works on: Both computers and mobile phones
+
+API:
+- Google Gemini API: To be used for analyzing the data and generating issue tickets. The API key should be stored securely (e.g., as an environment variable) and not hardcoded in the application.
+  - `GEMINI_API_KEY="AIzaSyDfr1TqhLR_2Du2xSEYpuVEc00QkylcGGY"`
 
 Data Storage: 
 1. WHEN the analysis is completed and an issue is detected, THEN trigger the webhook below to store data in Lark base

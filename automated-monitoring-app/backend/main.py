@@ -1,172 +1,143 @@
 
 import os
-import datetime
-from fastapi import FastAPI, HTTPException, Depends
+import google.generativeai as genai
+import requests
+from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
-from docx import Document
+import io
 
-# --- Database Setup ---
-DATABASE_URL = "sqlite:///./test.db"
-engine = create_engine(DATABASE_URL)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
 
-class MetricDB(Base):
-    __tablename__ = "metrics"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, index=True)
-    description = Column(String)
-    superset_dashboard_id = Column(String)
-    threshold = Column(Float)
+# --- Configuration ---
+# It's recommended to use environment variables for sensitive data
+GEMINI_API_KEY = "AIzaSyDfr1TqhLR_2Du2xSEYpuVEc00QkylcGGY" # Replace with your key or load from env
+LARK_WEBHOOK_URL = "https://ajobthing.sg.larksuite.com/base/automation/webhook/event/NiHrad5dpwYhfbhEEOOluFIlgYl"
+LARK_BEARER_TOKEN = "tgvWvGKQIxlw_OH31yxIJc89" # Replace with your token or load from env
 
-class AlertDB(Base):
-    __tablename__ = "alerts"
-    id = Column(Integer, primary_key=True, index=True)
-    metric_id = Column(Integer)
-    timestamp = Column(DateTime, default=datetime.datetime.utcnow)
-    details = Column(Text)
-    severity = Column(String)
-
-Base.metadata.create_all(bind=engine)
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-# --- Pydantic Models ---
-class MetricCreate(BaseModel):
-    name: str
-    description: str
-    superset_dashboard_id: str
-    threshold: float
-
-class Metric(MetricCreate):
-    id: int
-
-    class Config:
-        from_attributes = True
-
-class Alert(BaseModel):
-    id: int
-    metric_id: int
-    timestamp: datetime.datetime
-    details: str
-    severity: str
-
-    class Config:
-        from_attributes = True
+genai.configure(api_key=GEMINI_API_KEY)
 
 # --- FastAPI App ---
-app = FastAPI()
+app = FastAPI(
+    title="Automated Monitoring AI",
+    description="An API to analyze product metrics and generate alerts using AI.",
+    version="1.0.0"
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["*"],  # Allows all origins
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["*"],  # Allows all methods
+    allow_headers=["*"],  # Allows all headers
 )
 
-# --- Dummy Functions for External Services ---
-def get_dummy_superset_data(dashboard_id: str):
-    """Returns dummy data simulating a Superset API call."""
-    print(f"Fetching dummy data for dashboard: {dashboard_id}")
-    # Simulate a metric that drops
-    return {"timestamp": datetime.datetime.utcnow(), "value": 80}
+# --- Helper Functions ---
+def analyze_data_with_gemini(data: str):
+    """
+    Analyzes the provided data using the Gemini API to find anomalies.
+    """
+    model = genai.GenerativeModel('gemini-pro')
+    prompt = f"""
+    You are an expert Product Analyst. Your task is to analyze the following daily metrics data and identify any significant anomalies.
+    A significant anomaly is defined as a drop of 15% or more compared to the previous day's numbers.
 
-def send_dummy_lark_notification(metric_name: str, drop_percentage: float, jira_ticket: str):
-    """Simulates sending a notification to Lark."""
-    message = f"🚨 Critical Alert: Metric '{metric_name}' has dropped by {drop_percentage:.2f}%. Jira ticket created: {jira_ticket}"
-    print(f"--- LARK NOTIFICATION --- \n{message}\n-----------------------")
+    Analyze the data provided below. The data is in CSV format.
+    - The first row is the header.
+    - The first column is the metric name.
+    - Subsequent columns represent dates or periods. Assume the last column is "Today" and the second to last is "Yesterday".
 
-def create_dummy_jira_ticket(metric_name: str, details: str):
-    """Simulates creating a Jira ticket."""
-    ticket_id = f"PROD-123"
-    print(f"--- JIRA TICKET CREATED --- \nTicket: {ticket_id}\nDetails: {details}\n---------------------------")
-    return ticket_id
+    Your response MUST be a JSON object with two fields:
+    1. "issue_detected": a boolean (true if an anomaly is found, otherwise false).
+    2. "details": a string. If no issue is detected, it should say "No significant anomalies detected.". If an issue is detected, provide a concise summary of the anomaly (e.g., "Metric 'Daily Active Users' dropped by 25% from 1000 to 750.").
 
-def create_dummy_word_document(ticket_id: str, details: str):
-    """Creates a dummy Word document."""
-    document = Document()
-    document.add_heading(f"Ticket Details: {ticket_id}", 0)
-    document.add_paragraph(details)
-    file_path = f"{ticket_id}.docx"
-    document.save(file_path)
-    print(f"--- WORD DOCUMENT CREATED --- \nPath: {file_path}\n---------------------------")
-    return file_path
+    Here is the data:
+    ---
+    {data}
+    ---
+    """
+    try:
+        response = model.generate_content(prompt)
+        # Assuming the model returns a JSON string in its response text
+        return response.text
+    except Exception as e:
+        print(f"Error calling Gemini API: {e}")
+        raise HTTPException(status_code=500, detail="Failed to analyze data with AI.")
+
+
+def create_issue_and_notify(details: str):
+    """
+    Creates an issue ticket via Lark webhook.
+    """
+    headers = {
+        "Authorization": f"Bearer {LARK_BEARER_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    # The payload structure depends on what your Lark Base expects.
+    # This is a sample payload. You might need to adjust it.
+    payload = {
+        "event": {
+            "type": "record.created",
+            "record": {
+                "fields": {
+                    "Issue Title": "Automated AI Alert: Metric Anomaly Detected",
+                    "Details": details,
+                    "Status": "Open",
+                    "Priority": "High"
+                }
+            }
+        }
+    }
+    try:
+        response = requests.post(LARK_WEBHOOK_URL, json=payload, headers=headers)
+        response.raise_for_status()  # Raise an exception for bad status codes
+        return {"status": "success", "lark_response": response.json()}
+    except requests.exceptions.RequestException as e:
+        print(f"Error sending notification to Lark: {e}")
+        raise HTTPException(status_code=500, detail="Failed to send notification.")
+
 
 # --- API Endpoints ---
-@app.get("/api/metrics", response_model=list[Metric])
-def get_metrics(db: Session = Depends(get_db)):
-    return db.query(MetricDB).all()
+@app.post("/api/upload-and-analyze")
+async def upload_and_analyze(file: UploadFile = File(...)):
+    """
+    Accepts a file upload, analyzes it with Gemini, and triggers alerts if needed.
+    """
+    if not file.filename.endswith(('.csv', '.txt')):
+        raise HTTPException(status_code=400, detail="Invalid file type. Please upload a CSV or TXT file.")
 
-@app.post("/api/metrics", response_model=Metric)
-def create_metric(metric: MetricCreate, db: Session = Depends(get_db)):
-    db_metric = MetricDB(**metric.dict())
-    db.add(db_metric)
-    db.commit()
-    db.refresh(db_metric)
-    return db_metric
+    try:
+        content_bytes = await file.read()
+        content_string = content_bytes.decode('utf-8')
 
-@app.put("/api/metrics/{metric_id}", response_model=Metric)
-def update_metric(metric_id: int, metric: MetricCreate, db: Session = Depends(get_db)):
-    db_metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
-    if not db_metric:
-        raise HTTPException(status_code=404, detail="Metric not found")
-    for key, value in metric.dict().items():
-        setattr(db_metric, key, value)
-    db.commit()
-    db.refresh(db_metric)
-    return db_metric
+        # Analyze data with Gemini
+        analysis_result_json_str = analyze_data_with_gemini(content_string)
 
-@app.delete("/api/metrics/{metric_id}")
-def delete_metric(metric_id: int, db: Session = Depends(get_db)):
-    db_metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
-    if not db_metric:
-        raise HTTPException(status_code=404, detail="Metric not found")
-    db.delete(db_metric)
-    db.commit()
-    return {"message": "Metric deleted successfully"}
+        # Clean the response from Gemini to make it valid JSON
+        # Gemini might return the JSON string wrapped in ```json ... ```
+        if "```json" in analysis_result_json_str:
+            analysis_result_json_str = analysis_result_json_str.split("```json")[1].split("```")[0].strip()
 
-@app.get("/api/alerts", response_model=list[Alert])
-def get_alerts(db: Session = Depends(get_db)):
-    return db.query(AlertDB).all()
+        import json
+        analysis_result = json.loads(analysis_result_json_str)
 
-@app.post("/api/check/{metric_id}")
-def check_metric(metric_id: int, db: Session = Depends(get_db)):
-    db_metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
-    if not db_metric:
-        raise HTTPException(status_code=404, detail="Metric not found")
 
-    # Simulate previous value (in a real app, you'd store and retrieve this)
-    previous_value = 100
-    current_data = get_dummy_superset_data(db_metric.superset_dashboard_id)
-    current_value = current_data["value"]
+        if analysis_result.get("issue_detected"):
+            # If an issue is detected, create a ticket and notify
+            notification_result = create_issue_and_notify(analysis_result.get("details"))
+            return {
+                "message": "Analysis complete. Issue detected and notification sent.",
+                "analysis": analysis_result,
+                "notification": notification_result
+            }
+        else:
+            # If no issue is detected
+            return {
+                "message": "Analysis complete. No issues detected.",
+                "analysis": analysis_result
+            }
 
-    drop_percentage = ((previous_value - current_value) / previous_value) * 100
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
 
-    if drop_percentage > db_metric.threshold:
-        severity = "Critical" if drop_percentage > 20 else "Warning"
-        details = f"Metric '{db_metric.name}' dropped by {drop_percentage:.2f}% from {previous_value} to {current_value}."
-
-        # Create alert in DB
-        db_alert = AlertDB(metric_id=db_metric.id, details=details, severity=severity)
-        db.add(db_alert)
-        db.commit()
-        db.refresh(db_alert)
-
-        # External actions
-        jira_ticket = create_dummy_jira_ticket(db_metric.name, details)
-        send_dummy_lark_notification(db_metric.name, drop_percentage, jira_ticket)
-        create_dummy_word_document(jira_ticket, details)
-
-        return {"status": "alert_triggered", "alert": db_alert}
-
-    return {"status": "ok", "details": "No significant drop detected."}
+@app.get("/")
+def read_root():
+    return {"message": "Welcome to the Automated Monitoring AI Backend"}
